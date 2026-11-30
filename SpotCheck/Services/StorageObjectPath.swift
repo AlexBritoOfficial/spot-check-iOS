@@ -25,6 +25,13 @@ enum StorageObjectPath {
         "\(ownerFolder(for: ownerID))/\(pathComponent(spotID))/\(pathComponent(photoID)).jpg"
     }
 
+    /// `{poster_id}/{clip_id}.{ext}` in the `clips` bucket. The clip row's
+    /// own check (`clips_video_path_under_poster_prefix`) also requires the
+    /// first folder to be the poster's id as Postgres prints it.
+    static func clip(posterID: UUID, clipID: UUID, fileExtension: String) -> String {
+        "\(ownerFolder(for: posterID))/\(pathComponent(clipID)).\(fileExtension.lowercased())"
+    }
+
     private static func pathComponent(_ id: UUID) -> String {
         id.uuidString.lowercased()
     }
