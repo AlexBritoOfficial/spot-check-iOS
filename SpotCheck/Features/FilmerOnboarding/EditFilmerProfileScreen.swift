@@ -2,7 +2,7 @@ import PhotosUI
 import SwiftUI
 
 /// A filmer editing their own public profile: photo, name, city, gear,
-/// styles and rates (Alex, 2026-11-29). Not on the canvas, so it borrows
+/// styles, rates and portfolio clips (Alex, 2026-11-29). Not on the canvas, so it borrows
 /// FilmerQualify's chips and the app's standard fields.
 ///
 /// Rates here are hourly and park drop-in only. "Full edit" stays "quote on
@@ -10,20 +10,32 @@ import SwiftUI
 /// settled.
 struct EditFilmerProfileScreen: View {
     let store: FilmerProfileStore
+    let workStore: FilmerWorkStore
     let filmer: FilmerPublicProfile
     var onSaved: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
     @State private var draft: FilmerProfileEditDraft
+    @State private var portfolioSelection: PortfolioSelection
     @State private var photoItem: PhotosPickerItem?
     @State private var pendingPhoto: UIImage?
+    @State private var isSavingPortfolio = false
 
-    init(store: FilmerProfileStore, filmer: FilmerPublicProfile, onSaved: @escaping () -> Void = {}) {
+    init(
+        store: FilmerProfileStore,
+        workStore: FilmerWorkStore,
+        filmer: FilmerPublicProfile,
+        onSaved: @escaping () -> Void = {}
+    ) {
         self.store = store
+        self.workStore = workStore
         self.filmer = filmer
         self.onSaved = onSaved
         _draft = State(initialValue: FilmerProfileEditDraft(profile: filmer))
+        _portfolioSelection = State(initialValue: PortfolioSelection(saved: workStore.portfolio.map(\.clipID)))
     }
+
+    private var isBusy: Bool { store.isSaving || isSavingPortfolio }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -40,6 +52,7 @@ struct EditFilmerProfileScreen: View {
                     chipSection(title: "GEAR & RIG", options: draft.gearOptions, selection: $draft.gear)
                     chipSection(title: "FILMING STYLE", options: draft.styleOptions, selection: $draft.styles)
                     ratesSection
+                    portfolioSection
                 }
                 .padding(.horizontal, SCMetric.screenPadding)
                 .padding(.vertical, 20)
@@ -47,21 +60,22 @@ struct EditFilmerProfileScreen: View {
 
             SCFooterBar {
                 VStack(spacing: 10) {
-                    if let message = store.saveErrorMessage {
+                    if let message = store.saveErrorMessage ?? workStore.portfolioErrorMessage {
                         Text(message)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(SCColor.danger)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Button(store.isSaving ? "Saving…" : "Save") { save() }
+                    Button(isBusy ? "Saving…" : "Save") { save() }
                         .buttonStyle(.scPrimary(fontSize: 15))
                         .frame(height: 50)
-                        .disabled(store.isSaving)
+                        .disabled(isBusy)
                 }
             }
         }
         .background(SCColor.background)
         .onAppear { store.clearSaveError() }
+        .task { await workStore.loadCreditedClips(filmerID: filmer.id) }
         .onChange(of: photoItem) { _, item in
             Task { pendingPhoto = await Self.image(from: item) }
         }
@@ -144,13 +158,69 @@ struct EditFilmerProfileScreen: View {
         .accessibilityAddTraits(isActive ? [.isSelected, .isButton] : .isButton)
     }
 
+    /// Public clips the filmer is credited on, theirs or a skater's. Tapping
+    /// one adds it to the end of the portfolio, or takes it out.
+    private var portfolioSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("PORTFOLIO").scSectionLabel()
+            if workStore.creditedClips.isEmpty {
+                Text("Public clips you're credited on show here to feature.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(SCColor.textSecondary)
+            } else {
+                Text("Tap clips in the order you want them shown.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(SCColor.textSecondary)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 12) {
+                    ForEach(workStore.creditedClips) { clip in
+                        portfolioChoice(clip)
+                    }
+                }
+            }
+        }
+    }
+
+    private func portfolioChoice(_ clip: CreditedClip) -> some View {
+        let number = portfolioSelection.displayNumber(of: clip.id)
+        let title = clip.caption.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? "Untitled clip"
+        return Button {
+            portfolioSelection.toggle(clip.id)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                ClipThumbnail(videoPath: clip.videoPath)
+                    .overlay(alignment: .topTrailing) {
+                        Text(number.map(String.init) ?? "")
+                            .font(SCFont.headingFixed(12))
+                            .foregroundStyle(SCColor.background)
+                            .frame(width: 26, height: 26)
+                            .background(number == nil ? Color.black.opacity(0.35) : SCColor.accent)
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(.white, lineWidth: 1.5))
+                            .padding(6)
+                    }
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(SCColor.textPrimary)
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(number.map { "Featured, number \($0)" } ?? "Not featured")
+    }
+
+    /// The profile first, then the portfolio: each has its own error, and a
+    /// failed portfolio leaves the saved one in place (FilmerWorkStore).
     private func save() {
         let jpeg = pendingPhoto.flatMap(Self.avatarJPEG)
         Task {
-            if await store.save(draft, filmerID: filmer.id, avatarJPEG: jpeg) {
-                onSaved()
-                dismiss()
-            }
+            guard await store.save(draft, filmerID: filmer.id, avatarJPEG: jpeg) else { return }
+            isSavingPortfolio = true
+            let portfolioSaved = await workStore.savePortfolio(portfolioSelection, filmerID: filmer.id)
+            isSavingPortfolio = false
+            guard portfolioSaved else { return }
+            onSaved()
+            dismiss()
         }
     }
 
