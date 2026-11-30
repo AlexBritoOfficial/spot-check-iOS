@@ -35,9 +35,8 @@ packages:
   #   26.1.0+   StripeUICore calls the iOS 26 SDK's `allowsNumberPadPopover`
   #             behind #available only, with no #if compiler guard
   # Checked by parsing every module the app uses with this toolchain's swiftc
-  # and by building. Only StripeIdentity is used for now; StripePaymentSheet
-  # joins it when Checkout saves a card. Bump alongside Supabase once Xcode is
-  # updated.
+  # and by building. StripeIdentity checks IDs; StripePaymentSheet saves and
+  # charges cards. Bump alongside Supabase once Xcode is updated.
   Stripe:
     url: https://github.com/stripe/stripe-ios.git
     exactVersion: 25.16.0
@@ -77,6 +76,8 @@ targets:
         product: Supabase
       - package: Stripe
         product: StripeIdentity
+      - package: Stripe
+        product: StripePaymentSheet
 
   SpotCheckTests:
     type: bundle.unit-test

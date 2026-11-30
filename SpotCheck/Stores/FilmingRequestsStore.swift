@@ -14,6 +14,9 @@ import Observation
 final class FilmingRequestsStore {
     /// The signed-in user's requests as a skater.
     private(set) var myRequests: [FilmingRequest] = []
+    /// The session payment behind each of `myRequests` that has one, by
+    /// request id. Only accepted requests have a payment.
+    private(set) var myPayments: [UUID: SessionPayment] = [:]
     /// A filmer's inbox of open requests.
     private(set) var discover: [FilmingRequest] = []
     /// Sessions the signed-in filmer accepted.
@@ -31,8 +34,12 @@ final class FilmingRequestsStore {
 
     func loadMyRequests(userID: UUID) async {
         await loading {
-            myRequests = try await api.requests(asSkater: userID)
+            try await reloadMyRequests(userID: userID)
         }
+    }
+
+    func payment(for request: FilmingRequest) -> SessionPayment? {
+        myPayments[request.id]
     }
 
     func loadFilmerInbox(userID: UUID) async {
@@ -51,14 +58,18 @@ final class FilmingRequestsStore {
     @discardableResult
     func create(_ draft: FilmingRequestDraft, userID: UUID) async throws -> UUID {
         let id = try await api.create(draft)
-        myRequests = try await api.requests(asSkater: userID)
+        try await reloadMyRequests(userID: userID)
         return id
     }
 
-    func accept(_ request: FilmingRequest, quoteCents: Int?, userID: UUID) async throws {
-        try await api.accept(id: request.id, quoteCents: quoteCents)
+    /// The filmer is booked whatever happens to the card; the outcome says
+    /// whether the skater's bank declined it.
+    @discardableResult
+    func accept(_ request: FilmingRequest, quoteCents: Int?, userID: UUID) async throws -> AcceptOutcome {
+        let outcome = try await api.accept(id: request.id, quoteCents: quoteCents)
         discover.removeAll { $0.id == request.id }
         sessions = try await api.sessions(asFilmer: userID)
+        return outcome
     }
 
     func pass(_ request: FilmingRequest) async throws {
@@ -69,12 +80,20 @@ final class FilmingRequestsStore {
     func cancel(_ request: FilmingRequest, userID: UUID) async throws {
         try await api.cancel(id: request.id)
         if request.skaterID == userID {
-            myRequests = try await api.requests(asSkater: userID)
+            try await reloadMyRequests(userID: userID)
         } else {
             // A filmer's late cancel may have added a strike or paused them.
             sessions = try await api.sessions(asFilmer: userID)
             standing = try await api.standing(for: userID)
         }
+    }
+
+    private func reloadMyRequests(userID: UUID) async throws {
+        let requests = try await api.requests(asSkater: userID)
+        let accepted = requests.filter { $0.status == .accepted }.map(\.id)
+        let payments = try await api.sessionPayments(forRequests: accepted)
+        myRequests = requests
+        myPayments = Dictionary(payments.map { ($0.filmingRequestID, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     private func loading(_ work: () async throws -> Void) async {

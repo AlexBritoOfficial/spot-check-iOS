@@ -8,6 +8,11 @@ import SwiftUI
 /// Cancelling warns first when it would cost the 15% late fee. The server
 /// decides and records the outcome; the warning is shown so nobody finds out
 /// afterwards.
+///
+/// Each request also says where its money stands: a request with no saved
+/// card is invisible to filmers until one is added here, and a booked
+/// session opens PaymentStatus -- including "Update payment method" when the
+/// bank declined the charge.
 struct MyRequestsScreen: View {
     var pinCoordinate: CLLocationCoordinate2D = LocationService.defaultCoordinate
 
@@ -18,6 +23,15 @@ struct MyRequestsScreen: View {
     @State private var cancelling: FilmingRequest?
     @State private var actionError: String?
     @State private var showsBooking = false
+    /// The booked request whose PaymentStatus is open.
+    @State private var paymentStatusFor: FilmingRequest?
+    /// "Cancel request" tapped on PaymentStatus. Asked once that sheet has
+    /// gone, since a dialog can't show over a sheet that is closing.
+    @State private var cancelAfterPaymentStatus: FilmingRequest?
+    /// The open request a card is being added to, from "Add a card".
+    @State private var cardFlow: CardPaymentFlow?
+    @State private var cardNote: String?
+    @State private var showsIDVerification = false
 
     private var userID: UUID? { authManager.currentProfile?.id }
 
@@ -44,6 +58,10 @@ struct MyRequestsScreen: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
+                    if let cardNote {
+                        SCNoteRow(text: cardNote, systemImage: "checkmark.circle", iconColor: SCColor.success)
+                    }
+
                     if store.myRequests.isEmpty && !store.isLoading {
                         emptyState
                     }
@@ -64,6 +82,18 @@ struct MyRequestsScreen: View {
         .sheet(isPresented: $showsBooking, onDismiss: { Task { await load() } }) {
             FilmBookingScreen(pinCoordinate: pinCoordinate)
         }
+        .sheet(item: $paymentStatusFor, onDismiss: {
+            if let request = cancelAfterPaymentStatus {
+                cancelAfterPaymentStatus = nil
+                cancelling = request
+            }
+            Task { await load() }
+        }) { request in
+            paymentStatusSheet(for: request)
+        }
+        .sheet(isPresented: $showsIDVerification) {
+            IDVerifyScreen()
+        }
         .confirmationDialog(
             "Cancel this request?",
             isPresented: Binding(get: { cancelling != nil }, set: { if !$0 { cancelling = nil } }),
@@ -83,6 +113,49 @@ struct MyRequestsScreen: View {
     private func load() async {
         guard let userID else { return }
         await store.loadMyRequests(userID: userID)
+    }
+
+    /// Saves a card for a request that was sent without one. The card
+    /// reaches the request through Stripe's webhook, a moment after the
+    /// sheet closes, so the row may still say it needs one until a reload.
+    private func addCard(to request: FilmingRequest) async {
+        let flow = CardPaymentFlow(requestID: request.id)
+        cardFlow = flow
+        defer { cardFlow = nil }
+        await flow.saveCard(createRequest: { request.id }, present: StripePaymentSheets.present)
+        switch flow.state {
+        case .cardSaved:
+            actionError = nil
+            cardNote = "Card saved. Filmers will see your request in a moment."
+            await load()
+        case .needsIDVerification:
+            showsIDVerification = true
+        case .failed(let message):
+            actionError = message
+        case .ready, .working, .inSheet, .paid, .needsCard:
+            break
+        }
+    }
+
+    private func paymentStatusSheet(for request: FilmingRequest) -> some View {
+        NavigationStack {
+            if let payment = store.payment(for: request),
+               let notice = request.paymentNotice(payment: payment, now: .now),
+               let status = PaymentStatusScreen.Status(notice: notice) {
+                PaymentStatusScreen(
+                    status: status,
+                    details: .init(
+                        paymentID: payment.id,
+                        totalCents: payment.totalCents,
+                        paymentMethodLabel: payment.paymentMethodLabel,
+                        sessionText: whenText(request),
+                        filmerName: request.filmer?.username ?? "Your filmer"
+                    ),
+                    onPaidAgain: { Task { await load() } },
+                    onCancelRequest: { cancelAfterPaymentStatus = request }
+                )
+            }
+        }
     }
 
     private func cancel(_ request: FilmingRequest) async {
@@ -140,6 +213,10 @@ struct MyRequestsScreen: View {
                 )
             }
 
+            if let notice = request.paymentNotice(payment: store.payment(for: request), now: .now) {
+                paymentRow(notice, for: request)
+            }
+
             if canCancel(request) {
                 Button("Cancel request") { cancelling = request }
                     .buttonStyle(.scSecondary(fontSize: 12.5))
@@ -148,6 +225,55 @@ struct MyRequestsScreen: View {
         }
         .padding(14)
         .scCard(borderColor: request.status == .accepted ? SCColor.success : SCColor.border, borderWidth: 1.5)
+    }
+
+    @ViewBuilder
+    private func paymentRow(_ notice: RequestPaymentNotice, for request: FilmingRequest) -> some View {
+        switch notice {
+        case .needsCard:
+            SCNoteRow(
+                text: "Filmers can't see this request until you add a card. Nothing is charged until one accepts.",
+                systemImage: "creditcard",
+                iconColor: SCColor.danger
+            )
+            Button(cardFlow?.requestID == request.id ? "Opening…" : "Add a card") {
+                Task { await addCard(to: request) }
+            }
+            .buttonStyle(.scPrimary(fontSize: 12.5))
+            .frame(height: 36)
+            .disabled(cardFlow != nil)
+        case .charging, .held, .declined:
+            Button {
+                paymentStatusFor = request
+            } label: {
+                HStack {
+                    SCNoteRow(text: paymentSummary(notice), systemImage: paymentIcon(notice),
+                              iconColor: notice == .declined ? SCColor.danger : SCColor.success)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(SCColor.textSecondary)
+                }
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func paymentSummary(_ notice: RequestPaymentNotice) -> String {
+        switch notice {
+        case .charging: "Charging your card"
+        case .held: "Payment held until your clip is delivered"
+        case .declined: "Your card was declined. Update it to keep the booking."
+        case .needsCard: ""
+        }
+    }
+
+    private func paymentIcon(_ notice: RequestPaymentNotice) -> String {
+        switch notice {
+        case .declined: "exclamationmark.circle"
+        case .charging: "clock"
+        case .held, .needsCard: "lock.fill"
+        }
     }
 
     private func whenText(_ request: FilmingRequest) -> String {

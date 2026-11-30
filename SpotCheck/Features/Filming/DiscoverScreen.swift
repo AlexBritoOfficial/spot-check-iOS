@@ -17,6 +17,8 @@ struct DiscoverScreen: View {
     @State private var filter: DiscoverFilter = .all
     @State private var acting: UUID?
     @State private var actionError: String?
+    /// Said after an accept whose charge the skater's bank declined.
+    @State private var acceptNotice: String?
     @State private var quoting: FilmingRequest?
     @State private var quoteDollars = ""
     @State private var cancelling: FilmingRequest?
@@ -42,6 +44,10 @@ struct DiscoverScreen: View {
                             .foregroundStyle(SCColor.danger)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4)
+                    }
+
+                    if let acceptNotice {
+                        SCNoteRow(text: acceptNotice, systemImage: "exclamationmark.circle", iconColor: SCColor.danger)
                     }
 
                     if sections.isEmpty && !store.isLoading {
@@ -131,10 +137,19 @@ struct DiscoverScreen: View {
         await store.loadFilmerInbox(userID: userID)
     }
 
+    /// Accepting charges the skater's saved card. The booking stands even if
+    /// the bank declines it, so a decline is a note, not an error.
     private func accept(_ request: FilmingRequest, quoteCents: Int?) async {
         guard let userID else { return }
-        await perform(on: request) {
-            try await store.accept(request, quoteCents: quoteCents, userID: userID)
+        acting = request.id
+        defer { acting = nil }
+        do {
+            let outcome = try await store.accept(request, quoteCents: quoteCents, userID: userID)
+            acceptNotice = outcome.filmerNotice(skaterName: request.skater?.username ?? "the skater")
+            actionError = nil
+        } catch {
+            // An Edge Function's refusal is a sentence written for the user.
+            actionError = "Couldn't accept that request: \(error.edgeFunctionUserMessage)"
         }
     }
 
