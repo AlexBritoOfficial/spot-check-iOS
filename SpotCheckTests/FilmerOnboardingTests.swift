@@ -382,7 +382,7 @@ final class FilmerOnboardingTests: XCTestCase {
         XCTAssertFalse(live)
         XCTAssertEqual(api.calls, ["saveRates"])
         XCTAssertFalse(wentLive)
-        XCTAssertEqual(flow.errorMessage, EdgeFunctionError.genericMessage)
+        XCTAssertEqual(flow.errorMessage, EdgeFunctionError.unreachableMessage)
     }
 
     func testARefusedGoLiveIsNotReportedAsLive() async {
