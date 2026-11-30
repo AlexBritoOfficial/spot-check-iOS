@@ -1,3 +1,4 @@
+import Functions
 import XCTest
 @testable import SpotCheck
 
@@ -37,7 +38,7 @@ final class EdgeFunctionErrorTests: XCTestCase {
     }
 
     func testABodyThatIsNotJSONFallsBackToTheGenericMessage() {
-        let error = EdgeFunctionError(statusCode: 502, body: Data("<html>Bad gateway</html>".utf8))
+        let error = EdgeFunctionError(statusCode: 500, body: Data("<html>Internal error</html>".utf8))
 
         XCTAssertNil(error.code)
         XCTAssertEqual(error.userMessage, EdgeFunctionError.genericMessage)
@@ -46,13 +47,79 @@ final class EdgeFunctionErrorTests: XCTestCase {
     /// The gateway in front of the functions answers in its own shape when a
     /// function isn't reachable -- seen for real against a local stack with no
     /// edge runtime: 503 `{"message":"name resolution failed"}`. That text is
-    /// for operators, so only a function's own body (it always has `error`)
-    /// gets its `message` shown.
+    /// for operators, so the user is told Spot Check can't be reached instead.
     func testTheGatewaysOwnMessageIsNeverShown() {
         let error = EdgeFunctionError(statusCode: 503, body: json(#"{"message":"name resolution failed"}"#))
 
         XCTAssertNil(error.code)
-        XCTAssertEqual(error.userMessage, EdgeFunctionError.genericMessage)
+        XCTAssertTrue(error.isGatewayFailure)
+        XCTAssertEqual(error.userMessage, EdgeFunctionError.unreachableMessage)
+    }
+
+    func testABadGatewayPageMeansSpotCheckCantBeReached() {
+        let error = EdgeFunctionError(statusCode: 502, body: Data("<html>Bad gateway</html>".utf8))
+
+        XCTAssertEqual(error.userMessage, EdgeFunctionError.unreachableMessage)
+    }
+
+    func testAGatewayTimeoutMeansSpotCheckCantBeReached() {
+        let error = EdgeFunctionError(statusCode: 504, body: Data())
+
+        XCTAssertEqual(error.userMessage, EdgeFunctionError.unreachableMessage)
+    }
+
+    /// The edge runtime's own boot failure has `code`, not `error`: the
+    /// function never ran, so it is the same outage to the user.
+    func testAFunctionThatFailedToBootMeansSpotCheckCantBeReached() {
+        let error = EdgeFunctionError(
+            statusCode: 503,
+            body: json(#"{"code":"BOOT_ERROR","message":"Worker failed to boot (please check logs)"}"#)
+        )
+
+        XCTAssertEqual(error.userMessage, EdgeFunctionError.unreachableMessage)
+    }
+
+    /// A function that ran and chose a 503 explains itself with `error`;
+    /// that explanation still wins.
+    func testAFunctionsOwn503KeepsItsOwnSentence() {
+        let error = EdgeFunctionError(statusCode: 503, body: json(#"{"error":"Payments are paused for maintenance."}"#))
+
+        XCTAssertFalse(error.isGatewayFailure)
+        XCTAssertEqual(error.userMessage, "Payments are paused for maintenance.")
+    }
+
+    func testNoConnectionMeansSpotCheckCantBeReached() {
+        for code: URLError.Code in [
+            .notConnectedToInternet, .cannotConnectToHost, .cannotFindHost,
+            .dnsLookupFailed, .timedOut, .networkConnectionLost,
+        ] {
+            XCTAssertEqual(
+                URLError(code).edgeFunctionUserMessage,
+                EdgeFunctionError.unreachableMessage,
+                "URLError \(code.rawValue)"
+            )
+        }
+    }
+
+    func testAFailedRelayMeansSpotCheckCantBeReached() {
+        XCTAssertEqual(FunctionsError.relayError.edgeFunctionUserMessage, EdgeFunctionError.unreachableMessage)
+    }
+
+    func testAnUnrelatedURLErrorStaysGeneric() {
+        XCTAssertEqual(URLError(.badServerResponse).edgeFunctionUserMessage, EdgeFunctionError.genericMessage)
+    }
+
+    /// End to end through the real client: nothing listens on port 1, so the
+    /// connection is refused the way it is when the functions host is down.
+    func testARealCallToAHostThatIsDownSaysSpotCheckCantBeReached() async {
+        let client = FunctionsClient(url: URL(string: "http://127.0.0.1:1/functions/v1")!, headers: [:])
+
+        do {
+            _ = try await client.call("identity-session") { $0 }
+            XCTFail("Expected the call to fail")
+        } catch {
+            XCTAssertEqual(error.edgeFunctionUserMessage, EdgeFunctionError.unreachableMessage)
+        }
     }
 
     func testA401AsksTheUserToSignInAgain() {
