@@ -98,15 +98,26 @@ struct MainTabShell: View {
                 showAddSpot = true
             }
         }) {
+            // Passed explicitly for the same reason as the drawer sheet
+            // below: this modifier sits outside the `.environment(...)`
+            // calls above. The spot-tag picker reads SpotsStore.
             PostClipScreen {
                 isAddSpotQueued = true
                 showPostClip = false
             }
+            .environment(spotsStore)
+            .environment(bookmarksStore)
+            .environment(filmingRequestsStore)
+            .environment(presenceService)
+            .environment(menuCoordinator)
+            .environment(modeCoordinator)
         }
         .sheet(isPresented: $showAddSpot) {
+            // AddSpotScreen reads SpotsStore, which this sheet can't inherit.
             AddSpotScreen(
                 initialCoordinate: locationService.coordinate ?? LocationService.defaultCoordinate
             )
+            .environment(spotsStore)
         }
         .sheet(item: $menuCoordinator.destination) { destination in
             // Passed explicitly: this modifier sits outside the
