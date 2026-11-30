@@ -7,14 +7,16 @@ import SwiftUI
 /// filmer sees their own profile with "Edit profile" in its place, to change
 /// their name, city, photo, gear, styles and rates.
 ///
-/// WORKS AT and PORTFOLIO come from posted clips, which have no schema yet;
-/// until they do, those sections say so rather than show sample spots.
+/// WORKS AT lists the spots where the filmer is credited on public clips
+/// (`filmer_spots`), and PORTFOLIO the clips they chose to feature.
 struct ProProfileScreen: View {
     let filmerID: UUID
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AuthManager.self) private var authManager
     @State private var store = FilmerProfileStore()
+    @State private var workStore = FilmerWorkStore()
+    @State private var playingClip: FilmerPortfolioClip?
     @State private var requestedFilmer: FilmBookingScreen.RequestedFilmer?
     @State private var isEditing = false
 
@@ -48,13 +50,20 @@ struct ProProfileScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SCColor.background)
-        .task(id: filmerID) { await store.load(filmerID: filmerID) }
+        .task(id: filmerID) {
+            async let profile: Void = store.load(filmerID: filmerID)
+            async let work: Void = workStore.load(filmerID: filmerID)
+            _ = await (profile, work)
+        }
+        .sheet(item: $playingClip) { clip in
+            ClipPlayerScreen(videoPath: clip.videoPath, title: clip.title)
+        }
         .sheet(item: $requestedFilmer) { filmer in
             FilmBookingScreen(requestedFilmer: filmer)
         }
         .sheet(isPresented: $isEditing) {
             if case .loaded(let filmer) = store.state {
-                EditFilmerProfileScreen(store: store, filmer: filmer) {
+                EditFilmerProfileScreen(store: store, workStore: workStore, filmer: filmer) {
                     Task { await authManager.refreshProfile() }
                 }
             }
@@ -218,18 +227,58 @@ struct ProProfileScreen: View {
         }
     }
 
-    // WORKS AT and PORTFOLIO are filled from posted clips once they exist.
     private var worksAtSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("WORKS AT").scSectionLabel()
-            emptySectionNote("Spots show here once clips are tagged at them.")
+            if workStore.worksAt.isEmpty {
+                emptySectionNote("Spots show here once public clips are tagged at them.")
+            } else {
+                FlowChips(spacing: 8) {
+                    ForEach(workStore.worksAt) { spot in
+                        HStack(spacing: 6) {
+                            SCPinGlyph(height: 14)
+                            Text(spot.name)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(SCColor.textPrimary)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 36)
+                        .overlay(Capsule().stroke(SCColor.border, lineWidth: 1.5))
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
         }
     }
 
     private var portfolioSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("PORTFOLIO").scSectionLabel()
-            emptySectionNote("Clips show here once they're posted.")
+            if workStore.portfolio.isEmpty {
+                emptySectionNote(
+                    loadedFilmer?.id == viewerID
+                        ? "Choose clips to feature from Edit profile."
+                        : "No featured clips yet."
+                )
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 12) {
+                    ForEach(workStore.portfolio) { clip in
+                        Button {
+                            playingClip = clip
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ClipThumbnail(videoPath: clip.videoPath)
+                                Text(clip.title)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(SCColor.textPrimary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Play \(clip.title)")
+                    }
+                }
+            }
         }
     }
 

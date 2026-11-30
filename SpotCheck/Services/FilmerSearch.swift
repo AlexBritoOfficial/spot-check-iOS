@@ -19,11 +19,11 @@ struct FilmerSearchRow: Decodable, Equatable, Sendable {
 
     /// "Rider Okafor", or the username when they gave no name.
     var creditedFilmer: CreditedFilmer {
-        let fullName = [firstName, lastName]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-        return CreditedFilmer(id: id, name: fullName.isEmpty ? username : fullName, avatarURL: avatarURL)
+        CreditedFilmer(
+            id: id,
+            name: PersonName.display(firstName: firstName, lastName: lastName, username: username),
+            avatarURL: avatarURL
+        )
     }
 }
 

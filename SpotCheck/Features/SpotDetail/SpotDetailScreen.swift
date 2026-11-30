@@ -23,6 +23,8 @@ struct SpotDetailScreen: View {
     @State private var isDeleting = false
     @State private var showBustLog = false
     @State private var showsFilmBooking = false
+    @State private var spotFilmers: [SpotFilmer] = []
+    @State private var openedFilmer: SpotFilmer?
 
     private var spot: Spot? { spotsStore.spot(id: spotID) }
     private var isOwner: Bool { spot?.isOwned(by: authManager.currentProfile?.id) ?? false }
@@ -50,6 +52,9 @@ struct SpotDetailScreen: View {
         .background(SCColor.background)
         .toolbar(.hidden)
         .task { await loadPhoto() }
+        .task(id: spotID) {
+            spotFilmers = (try? await FilmerWorkRepository().spotFilmers(spotID: spotID)) ?? []
+        }
         .confirmationDialog("Delete this spot?", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { Task { await delete() } }
         }
@@ -60,6 +65,9 @@ struct SpotDetailScreen: View {
             if let spot {
                 FilmBookingScreen(spot: spot)
             }
+        }
+        .sheet(item: $openedFilmer) { filmer in
+            ProProfileScreen(filmerID: filmer.filmerID)
         }
     }
 
@@ -197,6 +205,10 @@ struct SpotDetailScreen: View {
                     .foregroundStyle(SCColor.textPrimary)
             }
 
+            if !spotFilmers.isEmpty {
+                filmersHereSection
+            }
+
             // Not on the canvas's SpotDetail artboard: the way into booking a
             // filmer for this spot, with the spot already filled in.
             Button {
@@ -228,6 +240,41 @@ struct SpotDetailScreen: View {
         )
         .overlay(alignment: .top) { SCColor.border.frame(height: 1) }
         .offset(y: -26)
+    }
+
+    /// Not on the canvas either (Alex, 2026-11-29): the live filmers credited
+    /// on public clips here (`spot_filmers`). A tag opens their profile,
+    /// where a skater sees their work before requesting them by name.
+    private var filmersHereSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("FILMERS HERE").scSectionLabel()
+            FlowChips(spacing: 8) {
+                ForEach(spotFilmers) { filmer in
+                    Button {
+                        openedFilmer = filmer
+                    } label: {
+                        HStack(spacing: 8) {
+                            ProfilePhoto(avatarURL: filmer.avatarURL, initial: filmer.displayName, size: 26)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(filmer.displayName)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(SCColor.textPrimary)
+                                Text(filmer.clipCountText)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(SCColor.textSecondary)
+                            }
+                        }
+                        .padding(.leading, 5)
+                        .padding(.trailing, 12)
+                        .frame(height: 40)
+                        .overlay(Capsule().stroke(SCColor.border, lineWidth: 1.5))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(filmer.displayName), filmer, \(filmer.clipCountText) here")
+                    .accessibilityHint("Opens their profile")
+                }
+            }
+        }
     }
 
     private func actionBar(for spot: Spot) -> some View {

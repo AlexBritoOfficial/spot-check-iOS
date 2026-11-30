@@ -35,11 +35,7 @@ struct FilmerPublicProfile: Equatable, Sendable {
 
     /// "Rider Okafor", or the username when they gave no name.
     var displayName: String {
-        let fullName = [profile.firstName, profile.lastName]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-        return fullName.isEmpty ? profile.username : fullName
+        PersonName.display(firstName: profile.firstName, lastName: profile.lastName, username: profile.username)
     }
 
     var initial: String { displayName.first.map { String($0).uppercased() } ?? "" }
