@@ -93,10 +93,8 @@ struct FilmerApplicationDraft: Equatable {
         )
     }
 
-    /// Lowercased: storage RLS compares the first folder with
-    /// `auth.uid()::text`, and Swift's `uuidString` is uppercase.
     private static func sampleClipPath(userID: UUID, name: String) -> String {
-        "\(userID.uuidString.lowercased())/\(name)"
+        "\(StorageObjectPath.ownerFolder(for: userID))/\(name)"
     }
 }
 

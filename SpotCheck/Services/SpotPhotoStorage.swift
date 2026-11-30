@@ -1,7 +1,7 @@
 import Foundation
 import Supabase
 
-/// Path convention: {owner_id}/{spot_id}/{uuid}.jpg -- matches the RLS
+/// Path convention: `StorageObjectPath.spotPhoto` -- matches the RLS
 /// policies in supabase/migrations/20261118155808_storage.sql, which
 /// gate reads by the referenced spot's own visibility and gate
 /// writes by the owner-id path prefix.
@@ -15,7 +15,7 @@ enum SpotPhotoStorage {
     /// row being created first.
     @discardableResult
     static func upload(ownerID: UUID, spotID: UUID, imageData: Data) async throws -> String {
-        let objectPath = "\(ownerID.uuidString)/\(spotID.uuidString)/\(UUID().uuidString).jpg"
+        let objectPath = StorageObjectPath.spotPhoto(ownerID: ownerID, spotID: spotID)
         try await client.storage.from(bucket).upload(
             objectPath,
             data: imageData,

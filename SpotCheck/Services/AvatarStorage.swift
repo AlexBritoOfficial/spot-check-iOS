@@ -1,7 +1,7 @@
 import Foundation
 import Supabase
 
-/// Path convention: {user_id}/{uuid}.jpg. Unlike spot photos, the
+/// Path convention: `StorageObjectPath.avatar`. Unlike spot photos, the
 /// `avatars` bucket is public (low sensitivity, benefits from plain
 /// cacheable URLs in AsyncImage across Menu/Messages/Chat/SkaterProfile).
 enum AvatarStorage {
@@ -10,7 +10,7 @@ enum AvatarStorage {
 
     @discardableResult
     static func upload(userID: UUID, imageData: Data) async throws -> String {
-        let objectPath = "\(userID.uuidString)/\(UUID().uuidString).jpg"
+        let objectPath = StorageObjectPath.avatar(userID: userID)
         try await client.storage.from(bucket).upload(
             objectPath,
             data: imageData,
