@@ -8,6 +8,7 @@ struct SpotCheckApp: App {
         WindowGroup {
             RootView()
                 .environment(authManager)
+                .handlesStripeRedirects()
         }
     }
 }

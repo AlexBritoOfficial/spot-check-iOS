@@ -35,7 +35,7 @@ enum StripeIdentitySheet {
     private static let unavailableMessage = "Verification couldn't open. Try again."
 }
 
-private extension UIApplication {
+extension UIApplication {
     /// Whatever is on top right now -- IDVerifyScreen is itself presented as
     /// a sheet, and Stripe's sheet must go over it, not under it.
     var topmostViewController: UIViewController? {
