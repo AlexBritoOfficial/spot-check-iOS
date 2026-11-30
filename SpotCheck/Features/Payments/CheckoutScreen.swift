@@ -3,10 +3,12 @@ import SwiftUI
 /// The canvas's `Checkout` artboard -- the skater reviewing a filming
 /// request before sending it.
 ///
-/// "Confirm request" creates the request (`create_filming_request`) and shows
-/// that it was sent. Saving a card isn't part of this yet: that arrives with
-/// the Stripe SDK, so the artboard's "Pay with" card row is left out rather
-/// than showing a card nobody saved, and nothing is charged by this screen.
+/// "Confirm request" creates the request (`create_filming_request`), then
+/// saves the skater's card for it in Stripe's PaymentSheet (`setup-intent`).
+/// Nothing is charged here: the card is charged when a filmer accepts. The
+/// request is created once, so closing the card sheet and trying again never
+/// sends a second one -- and a request left without a card waits in My
+/// requests, unseen by filmers, until one is added.
 struct CheckoutScreen: View {
     let draft: FilmingRequestDraft
     /// Known only when the request is named for a filmer whose rates we have.
@@ -19,9 +21,12 @@ struct CheckoutScreen: View {
     @Environment(AuthManager.self) private var authManager
     @Environment(FilmingRequestsStore.self) private var requestsStore
 
-    @State private var isSending = false
+    @State private var cardFlow = CardPaymentFlow()
     @State private var isSent = false
-    @State private var errorMessage: String?
+    /// The draft's own problem (a start time already past, say), found
+    /// before anything is sent.
+    @State private var draftProblem: String?
+    @State private var showsIDVerification = false
 
     /// Pushes onto the enclosing stack (FilmBooking's), rather than making
     /// its own, so the whole booking flow shares one back stack.
@@ -54,8 +59,8 @@ struct CheckoutScreen: View {
                         systemImage: "lock.fill",
                         iconColor: SCColor.success
                     )
-                    if let errorMessage {
-                        Text(errorMessage)
+                    if let message = draftProblem ?? cardFlow.state.checkoutMessage {
+                        Text(message)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(SCColor.danger)
                             .fixedSize(horizontal: false, vertical: true)
@@ -67,15 +72,24 @@ struct CheckoutScreen: View {
             }
 
             SCFooterBar {
-                Button(isSending ? "Sending…" : "Confirm request") {
-                    Task { await send() }
+                Button(cardFlow.state.checkoutButtonTitle) {
+                    if cardFlow.state == .needsIDVerification {
+                        showsIDVerification = true
+                    } else {
+                        Task { await confirm() }
+                    }
                 }
                 .buttonStyle(.scPrimary(fontSize: 14.5))
-                .disabled(isSending)
+                .disabled(cardFlow.state.isBusy)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SCColor.background)
+        // Back from verifying, try the card again: if the ID is now verified
+        // the sheet opens, and if not the button still says why.
+        .sheet(isPresented: $showsIDVerification, onDismiss: { Task { await confirm() } }) {
+            IDVerifyScreen()
+        }
     }
 
     private var requestCard: some View {
@@ -147,8 +161,8 @@ struct CheckoutScreen: View {
             SCTimeline(steps: [
                 .init(
                     title: "Now: nothing charged",
-                    detail: filmerName.map { "Your request goes to \($0)" }
-                        ?? "Your request goes out to filmers near you",
+                    detail: "Your card is saved for this request, and it goes "
+                        + (filmerName.map { "to \($0)" } ?? "out to filmers near you"),
                     marker: .current
                 ),
                 .init(
@@ -191,22 +205,24 @@ struct CheckoutScreen: View {
         .background(SCColor.background)
     }
 
-    private func send() async {
-        if let problem = draft.problem(now: .now) {
-            errorMessage = problem
+    private func confirm() async {
+        // Only a request not yet sent can still be wrong; once it exists the
+        // server has accepted it, and a retry is only about the card.
+        if cardFlow.requestID == nil, let problem = draft.problem(now: .now) {
+            draftProblem = problem
             return
         }
         guard let userID = authManager.currentProfile?.id else {
-            errorMessage = "Sign in to request a filmer."
+            draftProblem = "Sign in to request a filmer."
             return
         }
-        isSending = true
-        defer { isSending = false }
-        do {
-            try await requestsStore.create(draft, userID: userID)
+        draftProblem = nil
+        await cardFlow.saveCard(
+            createRequest: { try await requestsStore.create(draft, userID: userID) },
+            present: StripePaymentSheets.present
+        )
+        if cardFlow.state == .cardSaved {
             isSent = true
-        } catch {
-            errorMessage = "Couldn't send your request: \(error.localizedDescription)"
         }
     }
 }
