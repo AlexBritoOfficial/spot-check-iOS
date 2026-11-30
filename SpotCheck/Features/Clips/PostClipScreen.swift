@@ -252,14 +252,14 @@ struct PostClipScreen: View {
     private func startDraftIfSignedIn() {
         guard draft == nil, case .signedIn(let userID) = authManager.state else { return }
         let profile = authManager.currentProfile
-        let fullName = [profile?.firstName, profile?.lastName]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
         draft = PostClipDraft(
             posterID: userID,
             posterIsFilmer: authManager.currentCapabilities.contains(.filmer),
-            posterName: fullName.isEmpty ? (profile?.username ?? "You") : fullName,
+            posterName: PersonName.display(
+                firstName: profile?.firstName,
+                lastName: profile?.lastName,
+                username: profile?.username ?? "You"
+            ),
             posterAvatarURL: profile?.avatarURL
         )
     }
