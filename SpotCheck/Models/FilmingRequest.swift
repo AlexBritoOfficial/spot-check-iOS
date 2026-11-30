@@ -34,8 +34,13 @@ struct FilmingRequest: Codable, Identifiable, Equatable, Sendable {
     let cancelledBy: RequestParty?
     let cancellationWasLate: Bool?
     let createdAt: Date
+    /// Set by the webhook once Stripe has saved the skater's card. Until
+    /// then no filmer can see the request, and none can accept it.
+    let cardSavedAt: Date?
     /// Embedded from `profiles` so Discover can say who is asking.
     let skater: PartyName?
+    /// Embedded the same way, so My requests can say who accepted.
+    let filmer: PartyName?
 
     struct PartyName: Codable, Equatable, Sendable {
         let username: String
@@ -63,17 +68,20 @@ struct FilmingRequest: Codable, Identifiable, Equatable, Sendable {
         case cancelledBy = "cancelled_by"
         case cancellationWasLate = "cancellation_was_late"
         case createdAt = "created_at"
+        case cardSavedAt = "card_saved_at"
         case skater
+        case filmer
     }
 
     /// Never `*`: that would pull the generated `lat_lng` geography blob. The
-    /// skater embed names its foreign key column because the table has three
-    /// references to `profiles`, and PostgREST can't pick one on its own.
+    /// skater and filmer embeds name their foreign key columns because the
+    /// table has three references to `profiles`, and PostgREST can't pick one
+    /// on its own.
     static let columns = """
         id,skater_id,requested_filmer_id,filmer_id,package,spot_id,lat,lng,location_label,\
         starts_at,ends_at,lighting,security_risk,notes,rate_cents,status,accepted_at,\
-        cancelled_at,cancelled_by,cancellation_was_late,created_at,\
-        skater:profiles!skater_id(username)
+        cancelled_at,cancelled_by,cancellation_was_late,created_at,card_saved_at,\
+        skater:profiles!skater_id(username),filmer:profiles!filmer_id(username)
         """
 
     var locationTitle: String { locationLabel ?? "Dropped pin" }

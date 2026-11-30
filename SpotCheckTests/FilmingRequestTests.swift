@@ -308,7 +308,9 @@ final class FilmingRequestTests: XCTestCase {
             cancelledBy: nil,
             cancellationWasLate: nil,
             createdAt: startsAt.addingTimeInterval(-2 * 86_400),
-            skater: FilmingRequest.PartyName(username: "rider_nguyen")
+            cardSavedAt: startsAt.addingTimeInterval(-2 * 86_400),
+            skater: FilmingRequest.PartyName(username: "rider_nguyen"),
+            filmer: nil
         )
     }
 

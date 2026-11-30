@@ -16,13 +16,18 @@ protocol FilmingRequestsAPI: Sendable {
     func standing(for filmerID: UUID) async throws -> FilmerStanding?
     /// The skater is whoever is signed in; the server takes it from the session.
     func create(_ draft: FilmingRequestDraft) async throws -> UUID
-    func accept(id: UUID, quoteCents: Int?) async throws
+    /// Accepting charges the skater's saved card, so it goes through the
+    /// `accept-filming-request` Edge Function, which holds the Stripe key.
+    func accept(id: UUID, quoteCents: Int?) async throws -> AcceptOutcome
+    /// The `filming_session` payments behind these requests, for My requests.
+    func sessionPayments(forRequests requestIDs: [UUID]) async throws -> [SessionPayment]
     func pass(id: UUID) async throws
     func cancel(id: UUID) async throws
 }
 
 /// Reads go through RLS; every write is one of the backend's security-definer
-/// functions, because the tables have no client write policy at all. A direct
+/// functions (or, for accepting, the Edge Function in front of one), because
+/// the tables have no client write policy at all. A direct
 /// insert or update here wouldn't fail loudly -- it would be refused by RLS --
 /// so there is deliberately no method that tries.
 struct FilmingRequestsRepository: FilmingRequestsAPI {
@@ -80,10 +85,23 @@ struct FilmingRequestsRepository: FilmingRequestsAPI {
             .value
     }
 
-    func accept(id: UUID, quoteCents: Int?) async throws {
-        try await client
-            .rpc("accept_filming_request", params: AcceptParams(pRequestID: id, pQuoteCents: quoteCents))
+    func accept(id: UUID, quoteCents: Int?) async throws -> AcceptOutcome {
+        try await client.functions.call(
+            "accept-filming-request",
+            body: AcceptBody(filmingRequestID: id, quoteCents: quoteCents),
+            decode: AcceptOutcome.decode
+        )
+    }
+
+    func sessionPayments(forRequests requestIDs: [UUID]) async throws -> [SessionPayment] {
+        guard !requestIDs.isEmpty else { return [] }
+        return try await client
+            .from("payments")
+            .select(SessionPayment.columns)
+            .in("filming_request_id", values: requestIDs)
+            .eq("kind", value: "filming_session")
             .execute()
+            .value
     }
 
     func pass(id: UUID) async throws {
@@ -140,13 +158,15 @@ private struct CreateParams: Encodable, Sendable {
     }
 }
 
-private struct AcceptParams: Encodable, Sendable {
-    let pRequestID: UUID
-    let pQuoteCents: Int?
+/// `accept-filming-request`'s body. The filmer is never sent: the function
+/// takes them from the session.
+private struct AcceptBody: Encodable, Sendable {
+    let filmingRequestID: UUID
+    let quoteCents: Int?
 
     enum CodingKeys: String, CodingKey {
-        case pRequestID = "p_request_id"
-        case pQuoteCents = "p_quote_cents"
+        case filmingRequestID = "filming_request_id"
+        case quoteCents = "quote_cents"
     }
 }
 

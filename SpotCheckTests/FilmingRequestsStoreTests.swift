@@ -115,6 +115,8 @@ final class FakeFilmingRequestsAPI: FilmingRequestsAPI {
     var standing: FilmerStanding?
     var acceptingFilmerID: UUID?
     var failAccept = false
+    var acceptOutcome = AcceptOutcome(paymentID: UUID(), charge: .charging)
+    var payments: [SessionPayment] = []
     /// Stands in for auth.uid(): the server takes the skater from the session.
     var signedInUserID = UUID()
 
@@ -152,10 +154,16 @@ final class FakeFilmingRequestsAPI: FilmingRequestsAPI {
         return id
     }
 
-    func accept(id: UUID, quoteCents: Int?) async throws {
+    func accept(id: UUID, quoteCents: Int?) async throws -> AcceptOutcome {
         if failAccept { throw URLError(.badServerResponse) }
-        guard let index = requests.firstIndex(where: { $0.id == id }) else { return }
-        requests[index] = requests[index].replacing(status: .accepted, filmerID: acceptingFilmerID, rateCents: 12000)
+        if let index = requests.firstIndex(where: { $0.id == id }) {
+            requests[index] = requests[index].replacing(status: .accepted, filmerID: acceptingFilmerID, rateCents: 12000)
+        }
+        return acceptOutcome
+    }
+
+    func sessionPayments(forRequests requestIDs: [UUID]) async throws -> [SessionPayment] {
+        payments.filter { requestIDs.contains($0.filmingRequestID) }
     }
 
     func pass(id: UUID) async throws {
@@ -171,7 +179,8 @@ final class FakeFilmingRequestsAPI: FilmingRequestsAPI {
 
     static func request(
         id: UUID, skaterID: UUID, startsAt: Date,
-        status: FilmingRequestStatus = .requested, filmerID: UUID? = nil, rateCents: Int? = nil
+        status: FilmingRequestStatus = .requested, filmerID: UUID? = nil, rateCents: Int? = nil,
+        cardSavedAt: Date? = nil
     ) -> FilmingRequest {
         FilmingRequest(
             id: id, skaterID: skaterID, requestedFilmerID: nil, filmerID: filmerID,
@@ -181,7 +190,7 @@ final class FakeFilmingRequestsAPI: FilmingRequestsAPI {
             securityRisk: .sometimes, notes: nil, rateCents: rateCents, status: status,
             acceptedAt: status == .accepted ? startsAt : nil, cancelledAt: nil,
             cancelledBy: nil, cancellationWasLate: nil, createdAt: startsAt,
-            skater: .init(username: "rider_nguyen"))
+            cardSavedAt: cardSavedAt, skater: .init(username: "rider_nguyen"), filmer: nil)
     }
 }
 
@@ -199,6 +208,7 @@ private extension FilmingRequest {
             startsAt: startsAt, endsAt: endsAt, lighting: lighting, securityRisk: securityRisk,
             notes: notes, rateCents: rateCents ?? self.rateCents, status: status ?? self.status,
             acceptedAt: acceptedAt, cancelledAt: cancelledAt, cancelledBy: cancelledBy,
-            cancellationWasLate: cancellationWasLate, createdAt: createdAt, skater: skater)
+            cancellationWasLate: cancellationWasLate, createdAt: createdAt,
+            cardSavedAt: cardSavedAt, skater: skater, filmer: filmer)
     }
 }
