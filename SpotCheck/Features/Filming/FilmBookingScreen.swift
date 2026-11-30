@@ -15,7 +15,7 @@ import SwiftUI
 /// dragged yet; the map beneath it is the artboard's decorative art.
 struct FilmBookingScreen: View {
     /// The filmer a request is named for, when it starts from their profile.
-    struct RequestedFilmer: Equatable {
+    struct RequestedFilmer: Equatable, Identifiable {
         let id: UUID
         let name: String
     }

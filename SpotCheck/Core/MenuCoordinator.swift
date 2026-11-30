@@ -16,6 +16,9 @@ final class MenuCoordinator {
         case becomeFilmer
         /// Replaces `becomeFilmer` in the drawer once filmer is active.
         case filmerTools
+        /// Not on the canvas's menu: a filmer's own public profile, where
+        /// they see what skaters see and edit it (Alex, 2026-11-29).
+        case filmerProfile
         case filmingRequests
         case scoutSkaters
         /// Not on the canvas's menu: a skater's way into booking a filmer,

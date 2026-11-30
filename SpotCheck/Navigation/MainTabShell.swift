@@ -158,6 +158,10 @@ struct MainTabShell: View {
             )
         // Earnings owns the push to Payouts, so this one row reaches both.
         case .filmerTools: EarningsScreen()
+        case .filmerProfile:
+            if case .signedIn(let userID) = authManager.state {
+                ProProfileScreen(filmerID: userID)
+            }
         case .filmingRequests: DiscoverScreen()
         case .scoutSkaters: IndustryScoutScreen()
         case .requestFilmer:
