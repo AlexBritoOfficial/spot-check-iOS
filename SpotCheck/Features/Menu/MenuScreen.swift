@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The slide-out drawer from the canvas's `Menu` artboard: a 320pt
-/// panel with the profile header and the canvas's full row set.
+/// panel (narrower on small phones, see `panelWidth(forContainerWidth:)`)
+/// with the profile header and the canvas's full row set.
 ///
 /// The canvas draws unread badges on Opportunities and Messages. They're
 /// left off here rather than hardcoded -- this is a live screen, and
@@ -17,29 +18,47 @@ struct MenuScreen: View {
     var onSelect: (MenuCoordinator.Destination) -> Void
     var onSignOut: () -> Void
 
-    private let panelWidth: CGFloat = 320
+    /// The canvas's 320pt, narrowed on small phones so a strip of the
+    /// dimmed backdrop always stays beside the panel to tap closed.
+    nonisolated static func panelWidth(forContainerWidth containerWidth: CGFloat) -> CGFloat {
+        let canvasWidth: CGFloat = 320
+        let minimumTapStrip: CGFloat = 56
+        let minimumWidth: CGFloat = 240
+        return max(minimumWidth, min(canvasWidth, containerWidth - minimumTapStrip))
+    }
 
     private var capabilities: Set<Capability> { authManager.currentCapabilities }
     private var isFilmer: Bool { capabilities.contains(.filmer) }
     private var isIndustry: Bool { capabilities.contains(.industry) }
 
     var body: some View {
+        // The header stays pinned; everything under it scrolls, since a
+        // filmer's full row set is taller than an SE or mini screen.
         VStack(alignment: .leading, spacing: 0) {
             header
-            if let profile = authManager.currentProfile {
-                profileRow(profile)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let profile = authManager.currentProfile {
+                        profileRow(profile)
+                    }
+                    modeSwitcher
+                    rows
+                }
+                .padding(.bottom, 20)
             }
-            modeSwitcher
-            rows
-            Spacer()
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .frame(width: panelWidth)
+        .containerRelativeFrame(.horizontal) { length, _ in
+            Self.panelWidth(forContainerWidth: length)
+        }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(SCColor.background)
+        // Only the fill runs under the status bar and home indicator; the
+        // content keeps to the safe area, so the header clears a notch,
+        // a Dynamic Island, or an SE's plain status bar alike.
+        .background(SCColor.background.ignoresSafeArea())
         .overlay(alignment: .trailing) {
-            SCColor.border.frame(width: 1)
+            SCColor.border.frame(width: 1).ignoresSafeArea()
         }
-        .ignoresSafeArea()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Main menu")
     }
@@ -59,7 +78,7 @@ struct MenuScreen: View {
         }
         .padding(.leading, 20)
         .padding(.trailing, 10)
-        .padding(.top, 52)
+        .padding(.top, 8)
         .padding(.bottom, 14)
         .overlay(alignment: .bottom) {
             SCColor.border.frame(height: 1)
