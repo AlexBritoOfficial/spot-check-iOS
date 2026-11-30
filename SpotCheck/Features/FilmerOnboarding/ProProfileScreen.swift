@@ -1,41 +1,77 @@
 import SwiftUI
 
-/// The canvas's `ProProfile` artboard -- a filmer's public profile, as
-/// a skater sees it before requesting a session. Rates stay the
-/// artboard's `$[RATE]` placeholder.
+/// The canvas's `ProProfile` artboard -- a filmer's public profile.
 ///
-/// "Request a session" opens booking with the request named for this filmer.
-/// It needs to know who the filmer is, so it stays disabled until whatever
-/// opens this screen passes one -- nothing does yet, since the screen still
-/// shows the artboard's sample profile.
+/// A skater sees it before booking that filmer (Alex, 2026-11-29), so
+/// "Request a session" opens booking with the request named for them. The
+/// filmer sees their own profile with "Edit profile" in its place, to change
+/// their name, city, photo, gear, styles and rates.
+///
+/// WORKS AT and PORTFOLIO come from posted clips, which have no schema yet;
+/// until they do, those sections say so rather than show sample spots.
 struct ProProfileScreen: View {
-    var filmer: FilmBookingScreen.RequestedFilmer?
+    let filmerID: UUID
 
     @Environment(\.dismiss) private var dismiss
-    @State private var showsFilmBooking = false
+    @Environment(AuthManager.self) private var authManager
+    @State private var store = FilmerProfileStore()
+    @State private var requestedFilmer: FilmBookingScreen.RequestedFilmer?
+    @State private var isEditing = false
+
+    private var viewerID: UUID? {
+        if case .signedIn(let id) = authManager.state { id } else { nil }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             header
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    identity
-                    serviceSection
-                    worksAtSection
-                    portfolioSection
+            switch store.state {
+            case .loading:
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .notAFilmer:
+                unavailable("This person isn't filming on Spot Check.")
+            case .failed(let message):
+                unavailable(message)
+            case .loaded(let filmer):
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        identity(filmer)
+                        serviceSection(filmer)
+                        worksAtSection
+                        portfolioSection
+                    }
+                    .padding(.horizontal, SCMetric.screenPadding)
+                    .padding(.bottom, 24)
                 }
-                .padding(.horizontal, SCMetric.screenPadding)
-                .padding(.bottom, 24)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SCColor.background)
-        .sheet(isPresented: $showsFilmBooking) {
-            if let filmer {
-                FilmBookingScreen(requestedFilmer: filmer)
+        .task(id: filmerID) { await store.load(filmerID: filmerID) }
+        .sheet(item: $requestedFilmer) { filmer in
+            FilmBookingScreen(requestedFilmer: filmer)
+        }
+        .sheet(isPresented: $isEditing) {
+            if case .loaded(let filmer) = store.state {
+                EditFilmerProfileScreen(store: store, filmer: filmer) {
+                    Task { await authManager.refreshProfile() }
+                }
             }
         }
+    }
+
+    private var loadedFilmer: FilmerPublicProfile? {
+        if case .loaded(let filmer) = store.state { filmer } else { nil }
+    }
+
+    private func unavailable(_ message: String) -> some View {
+        Text(message)
+            .font(.system(size: 14))
+            .foregroundStyle(SCColor.textSecondary)
+            .multilineTextAlignment(.center)
+            .padding(SCMetric.screenPadding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var header: some View {
@@ -53,40 +89,50 @@ struct ProProfileScreen: View {
 
             Spacer()
 
-            Button {} label: {
-                Image(systemName: "bubble.left")
-                    .font(.system(size: 19))
-                    .foregroundStyle(SCColor.textPrimary)
-                    .frame(width: 44, height: 44)
+            // Messaging from a profile is still unwired, as on the canvas;
+            // it has no use on your own profile at all.
+            if let loadedFilmer, loadedFilmer.id != viewerID {
+                Button {} label: {
+                    Image(systemName: "bubble.left")
+                        .font(.system(size: 19))
+                        .foregroundStyle(SCColor.textPrimary)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Message \(loadedFilmer.displayName)")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Message Rider Okafor")
         }
         .padding(.horizontal, 10)
         .padding(.top, SCMetric.headerTop(52))
     }
 
-    private var identity: some View {
+    private func identity(_ filmer: FilmerPublicProfile) -> some View {
         HStack(spacing: 16) {
-            Avatar(
-                initial: "O",
-                size: 80,
-                ringColor: SCColor.accent,
-                backgroundColor: SCColor.border,
-                foregroundColor: SCColor.textPrimary
+            ProfilePhoto(
+                avatarURL: filmer.profile.avatarURL,
+                initial: filmer.initial,
+                size: 80
             )
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Text("Rider Okafor")
+                    Text(filmer.displayName)
                         .font(SCFont.heading(22))
                         .foregroundStyle(SCColor.textPrimary)
                     SCTag(text: "Filmer")
                 }
-                Text("@rider.okafor · Boston")
+                Text(filmer.subtitle)
                     .font(.system(size: 13.5))
                     .foregroundStyle(SCColor.textSecondary)
 
+                if filmer.isBackgroundChecked {
+                    backgroundCheckedBadge
+                }
+            }
+        }
+    }
+
+    private var backgroundCheckedBadge: some View {
                 HStack(spacing: 5) {
                     Image(systemName: "checkmark.shield")
                         .font(.system(size: 11, weight: .semibold))
@@ -98,11 +144,9 @@ struct ProProfileScreen: View {
                 .padding(.vertical, 4)
                 .background(SCColor.success.opacity(0.12))
                 .clipShape(Capsule())
-            }
-        }
     }
 
-    private var serviceSection: some View {
+    private func serviceSection(_ filmer: FilmerPublicProfile) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("FILMING & PHOTOS").scSectionLabel()
 
@@ -127,72 +171,72 @@ struct ProProfileScreen: View {
                         .padding(.top, 4)
 
                         FlowChips(spacing: 6) {
-                            ForEach(ProProfileScreen.styleTags, id: \.self) { tag in
+                            ForEach(filmer.details.styles, id: \.self) { tag in
                                 outlinedTag(tag, color: SCColor.accent)
                             }
                         }
                         .padding(.top, 6)
 
                         FlowChips(spacing: 6) {
-                            ForEach(ProProfileScreen.gearTags, id: \.self) { tag in
+                            ForEach(filmer.details.gear, id: \.self) { tag in
                                 outlinedTag(tag, color: SCColor.textPrimary)
                             }
                         }
                     }
 
-                    Text("from $[RATE]")
-                        .font(SCFont.headingFixed(14))
-                        .foregroundStyle(SCColor.accent)
-                        .fixedSize()
+                    if let startingPrice = filmer.startingPriceText {
+                        Text(startingPrice)
+                            .font(SCFont.headingFixed(14))
+                            .foregroundStyle(SCColor.accent)
+                            .fixedSize()
+                    }
                 }
 
-                Button("Request a session") { showsFilmBooking = true }
-                    .buttonStyle(.scPrimary(fontSize: 14))
-                    .frame(height: 46)
-                    .disabled(filmer == nil)
+                primaryButton(filmer)
             }
             .padding(16)
             .scCard()
         }
     }
 
+    @ViewBuilder
+    private func primaryButton(_ filmer: FilmerPublicProfile) -> some View {
+        switch filmer.primaryAction(viewerID: viewerID) {
+        case .requestSession(let requested):
+            Button("Request a session") { requestedFilmer = requested }
+                .buttonStyle(.scPrimary(fontSize: 14))
+                .frame(height: 46)
+        case .editProfile:
+            Button("Edit profile") { isEditing = true }
+                .buttonStyle(.scSecondary(fontSize: 14))
+                .frame(height: 46)
+        case .notTakingRequests:
+            Button("Not taking requests right now") {}
+                .buttonStyle(.scPrimary(fontSize: 14))
+                .frame(height: 46)
+                .disabled(true)
+        }
+    }
+
+    // WORKS AT and PORTFOLIO are filled from posted clips once they exist.
     private var worksAtSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("WORKS AT").scSectionLabel()
-            FlowChips(spacing: 8) {
-                ForEach(ProProfileScreen.spots, id: \.self) { spot in
-                    Button {} label: {
-                        HStack(spacing: 6) {
-                            SCPinGlyph(height: 14)
-                            Text(spot)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(SCColor.textPrimary)
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(height: 36)
-                        .overlay(Capsule().stroke(SCColor.border, lineWidth: 1.5))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+            emptySectionNote("Spots show here once clips are tagged at them.")
         }
     }
 
     private var portfolioSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("PORTFOLIO").scSectionLabel()
-            HStack(alignment: .top, spacing: 10) {
-                ForEach(ProProfileScreen.portfolio, id: \.self) { title in
-                    VStack(alignment: .leading, spacing: 6) {
-                        SCMediaPlaceholder(showsPlayBadge: true)
-                            .aspectRatio(16.0 / 10.0, contentMode: .fit)
-                        Text(title)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(SCColor.textPrimary)
-                    }
-                }
-            }
+            emptySectionNote("Clips show here once they're posted.")
         }
+    }
+
+    private func emptySectionNote(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundStyle(SCColor.textSecondary)
     }
 
     private func outlinedTag(_ text: String, color: Color) -> some View {
@@ -205,13 +249,7 @@ struct ProProfileScreen: View {
     }
 }
 
-private extension ProProfileScreen {
-    static let styleTags = ["Street follow-lines", "Night / lighting"]
-    static let gearTags = ["VX1000", "Fisheye", "Shotgun mic", "Cruiser"]
-    static let spots = ["Lynch Family Skatepark", "Copley Library"]
-    static let portfolio = ["Highlight reel", "Raw follow-line"]
-}
-
 #Preview {
-    ProProfileScreen()
+    ProProfileScreen(filmerID: UUID())
+        .environment(AuthManager())
 }

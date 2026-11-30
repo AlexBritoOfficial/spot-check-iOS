@@ -150,6 +150,9 @@ struct MenuScreen: View {
                     systemImage: "slider.horizontal.3",
                     tint: SCColor.accent
                 ) { onSelect(.filmerTools) }
+                row(title: "Your filmer profile", systemImage: "person.crop.rectangle") {
+                    onSelect(.filmerProfile)
+                }
             } else {
                 row(
                     title: "Earn with Spot Check",
